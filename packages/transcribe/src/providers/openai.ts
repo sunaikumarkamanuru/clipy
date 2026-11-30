@@ -12,13 +12,16 @@ import { maxSecForBytes, runInPieces, wholePieceSegment, type AudioInput, type E
 /** OpenAI rejects uploads over 25 MB; stay under it with room for the form. */
 export const OPENAI_MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
 
-const VerboseJson = z.object({
-  text: z.string().optional(),
-  language: z.string().optional(),
-  segments: z
-    .array(z.object({ start: z.number(), end: z.number(), text: z.string() }).passthrough())
-    .nullish(),
-});
+const VerboseJson = z
+  .object({
+    text: z.string().optional(),
+    language: z.string().optional(),
+    segments: z
+      .array(z.object({ start: z.number(), end: z.number(), text: z.string() }).passthrough())
+      .nullish(),
+  })
+  // Empty text or an empty segment list is a valid answer for silence.
+  .refine(({ text, segments }) => text !== undefined || Array.isArray(segments));
 
 export interface OpenAICompatibleConfig {
   baseUrl: string;
