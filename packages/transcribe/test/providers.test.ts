@@ -111,6 +111,27 @@ describe("openai-compatible", () => {
     await expectSafeError(transcribeOpenAICompatible(await audioInput(1), { baseUrl: server.url, apiKey: KEY, model: "m" }), "openai-compatible", 401);
   });
 
+  it.each([
+    { name: "an error object", body: { error: { message: `${KEY} ${SECRET_TEXT}` } } },
+    { name: "an empty object", body: {} },
+    { name: "language and null segments", body: { language: "en", segments: null } },
+  ])("rejects HTTP 200 with $name and no transcript", async ({ body }) => {
+    server = await fakeServer((_req, res) => json(res, body));
+    const result = transcribeOpenAICompatible(await audioInput(1), { baseUrl: server.url, apiKey: KEY, model: "m" });
+    await expectSafeError(result, "openai-compatible", 200);
+    await expect(result).rejects.toThrow("unexpected answer shape");
+  });
+
+  it.each([
+    { name: "empty text", body: { text: "", segments: null } },
+    { name: "an empty segments array", body: { segments: [] } },
+  ])("accepts $name as a successful empty transcript", async ({ body }) => {
+    server = await fakeServer((_req, res) => json(res, body));
+    const result = await transcribeOpenAICompatible(await audioInput(1), { baseUrl: server.url, apiKey: "", model: "m" });
+    expect(result.segments).toEqual([]);
+    expect(result.gaps).toEqual([]);
+  });
+
   it("reports a clearer 404 error without the key or the body", async () => {
     server = await fakeServer((_req, res) => json(res, { error: { message: `missing ${KEY} ${SECRET_TEXT}` } }, 404));
     const err = await transcribeOpenAICompatible(await audioInput(1), { baseUrl: server.url, apiKey: KEY, model: "m" }).catch((e: unknown) => e);
@@ -811,6 +832,25 @@ describe("a failed hosted piece", () => {
     expect(r.gaps).toEqual([{ startMs: 10000, endMs: 20000, reason: "openai-compatible transcription failed (HTTP 500)" }]);
     expect(JSON.stringify(r)).not.toContain(KEY);
     expect(JSON.stringify(r)).not.toContain(SECRET_TEXT);
+  });
+
+  it("keeps surrounding OpenAI-compatible pieces when a 200 response lacks a transcript", async () => {
+    let n = 0;
+    server = await fakeServer((_req, res) => {
+      json(res, ++n === 2 ? { error: { message: SECRET_TEXT } } : piece(n));
+    });
+    const result = await transcribeOpenAICompatible(
+      await threePieces(),
+      { baseUrl: server.url, apiKey: KEY, model: "m" },
+      { maxUploadBytes: 44 + 12 * 32000 },
+    );
+    expect(result.segments).toEqual([
+      { startMs: 1000, endMs: 2000, text: "part 1" },
+      { startMs: 21000, endMs: 22000, text: "part 3" },
+    ]);
+    expect(result.gaps).toEqual([
+      { startMs: 10000, endMs: 20000, reason: "openai-compatible transcription failed (HTTP 200): unexpected answer shape" },
+    ]);
   });
 
   it("rejects the whole run on a 401", async () => {
